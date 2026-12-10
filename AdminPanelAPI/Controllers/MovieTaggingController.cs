@@ -523,6 +523,18 @@ WHERE movie_id = @movieId;", _connection);
             if (affected == 0)
                 return NotFound(new { error = "That movie is not allocated." });
 
+            if (nextStatus == "locations_done")
+            {
+                await KeyImageTagStore.AdvanceReadMoviesAsync(_connection, ct);
+                await using var checkCmd = new NpgsqlCommand(
+                    "SELECT status FROM frl.frl_movie_tagger_assignments WHERE movie_id = @movieId;",
+                    _connection);
+                checkCmd.Parameters.AddWithValue("@movieId", movieId);
+                var currentStatus = await checkCmd.ExecuteScalarAsync(ct) as string;
+                if (!string.IsNullOrEmpty(currentStatus))
+                    nextStatus = currentStatus;
+            }
+
             return Ok(new { movieId, step, status = nextStatus });
         }
 
