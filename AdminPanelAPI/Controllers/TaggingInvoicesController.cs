@@ -388,7 +388,7 @@ LIMIT 1;", _connection))
             await using (var cmd = new NpgsqlCommand(@"
 SELECT a.movie_id, COALESCE(m.title, '') AS title, m.year, m.media_type::text,
        COALESCE(shots.cnt, 0) AS shot_count,
-       COALESCE(a.ready_to_drop_at, a.tags_confirmed_at, a.updated_at) AS completed_at
+       COALESCE(a.tags_confirmed_at, a.ready_to_drop_at, a.updated_at) AS completed_at
 FROM frl.frl_movie_tagger_assignments a
 LEFT JOIN frl.frl_movies m ON m.idnum = a.movie_id
 LEFT JOIN (
@@ -399,8 +399,8 @@ LEFT JOIN (
 ) shots ON shots.movie_id = a.movie_id
 WHERE lower(a.tagger) = lower(@tagger)
   AND a.status IN ('tags_confirmed', 'ready_to_drop')
-  AND COALESCE(a.ready_to_drop_at, a.tags_confirmed_at, a.updated_at) >= @startTs
-  AND COALESCE(a.ready_to_drop_at, a.tags_confirmed_at, a.updated_at) < @endTs
+  AND COALESCE(a.tags_confirmed_at, a.ready_to_drop_at, a.updated_at) >= @startTs
+  AND COALESCE(a.tags_confirmed_at, a.ready_to_drop_at, a.updated_at) < @endTs
 ORDER BY completed_at, a.movie_id;", _connection))
             {
                 cmd.Parameters.AddWithValue("@tagger", tagger);
