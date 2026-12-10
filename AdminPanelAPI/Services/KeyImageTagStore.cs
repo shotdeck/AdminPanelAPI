@@ -657,19 +657,26 @@ WHERE id = ANY(@ids) AND tags_exported_at IS NULL;";
         {
             const string sql = @"
 UPDATE frl.frl_movie_tagger_assignments a
-SET status = CASE WHEN NOT EXISTS (
-        SELECT 1 FROM frl.frl_movie_key_images k
-        WHERE k.movie_id = a.movie_id AND k.decision = 'kept'
-          AND k.image_key IS NOT NULL AND k.tag_status = 'tagged'
-          AND k.tags_confirmed_at IS NULL)
-    THEN 'tags_confirmed' ELSE 'ai_tags_read' END,
+SET status = CASE
+        WHEN a.status <> 'locations_done' THEN a.status
+        WHEN NOT EXISTS (
+            SELECT 1 FROM frl.frl_movie_key_images k
+            WHERE k.movie_id = a.movie_id AND k.decision = 'kept'
+              AND k.image_key IS NOT NULL AND k.tag_status = 'tagged'
+              AND k.tags_confirmed_at IS NULL)
+            THEN 'tags_confirmed'
+        ELSE 'ai_tags_read'
+    END,
     ai_tags_at = COALESCE(a.ai_tags_at, now()),
-    tags_confirmed_at = CASE WHEN NOT EXISTS (
-        SELECT 1 FROM frl.frl_movie_key_images k
-        WHERE k.movie_id = a.movie_id AND k.decision = 'kept'
-          AND k.image_key IS NOT NULL AND k.tag_status = 'tagged'
-          AND k.tags_confirmed_at IS NULL)
-    THEN COALESCE(a.tags_confirmed_at, now()) END,
+    tags_confirmed_at = CASE
+        WHEN a.status = 'locations_done' AND NOT EXISTS (
+            SELECT 1 FROM frl.frl_movie_key_images k
+            WHERE k.movie_id = a.movie_id AND k.decision = 'kept'
+              AND k.image_key IS NOT NULL AND k.tag_status = 'tagged'
+              AND k.tags_confirmed_at IS NULL)
+            THEN COALESCE(a.tags_confirmed_at, now())
+        ELSE a.tags_confirmed_at
+    END,
     updated_at = now()
 WHERE a.status IN ('key_images_extracted', 'title_details_done', 'locations_done')
   AND EXISTS (
