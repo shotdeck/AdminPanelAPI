@@ -286,11 +286,14 @@ SET manual_override_amount = @amount,
                 return StatusCode(403, new { error = "Only an admin can mark an invoice paid." });
 
             var (start, end, due, pay) = ResolveWindow(request.PeriodStart, request.PeriodEnd);
+            var rates = await TaggingWorkflowStore.LoadPayRatesAsync(_connection, ct);
+            var snapshot = await BuildInvoiceAsync(tagger, start, end, due, pay, rates, ct);
             await using var cmd = new NpgsqlCommand(@"
-INSERT INTO frl.frl_tagging_invoices (tagger, period_start, period_end, due_date, pay_date, status, paid_at, paid_by)
-VALUES (@tagger, @start, @end, @due, @pay, 'paid', now(), @user)
+INSERT INTO frl.frl_tagging_invoices (tagger, period_start, period_end, due_date, pay_date, status, paid_total, paid_at, paid_by)
+VALUES (@tagger, @start, @end, @due, @pay, 'paid', @paidTotal, now(), @user)
 ON CONFLICT (tagger, period_start, period_end) DO UPDATE
 SET status = 'paid',
+    paid_total = COALESCE(frl.frl_tagging_invoices.paid_total, @paidTotal),
     paid_at = now(),
     paid_by = @user,
     updated_at = now();", _connection);
@@ -299,10 +302,11 @@ SET status = 'paid',
             cmd.Parameters.AddWithValue("@end", end);
             cmd.Parameters.AddWithValue("@due", due);
             cmd.Parameters.AddWithValue("@pay", pay);
+            cmd.Parameters.AddWithValue("@paidTotal", snapshot.TotalPay);
             cmd.Parameters.AddWithValue("@user", actingUser);
             await cmd.ExecuteNonQueryAsync(ct);
 
-            return Ok(new { tagger, status = "paid" });
+            return Ok(new { tagger, status = "paid", paidTotal = snapshot.TotalPay });
         }
 
         private sealed class InvoiceLine
@@ -329,6 +333,7 @@ SET status = 'paid',
             public string? AdjustmentNote { get; set; }
             public decimal? ManualOverrideAmount { get; set; }
             public string? ManualOverrideNote { get; set; }
+            public decimal? PaidTotal { get; set; }
             public DateTime? SubmittedAt { get; set; }
             public DateTime? PaidAt { get; set; }
             public string? PaidBy { get; set; }
@@ -354,7 +359,7 @@ SET status = 'paid',
 
             await using (var sCmd = new NpgsqlCommand(@"
 SELECT status, adjustment_note, manual_override_amount, manual_override_note,
-       submitted_at, paid_at, paid_by
+       submitted_at, paid_at, paid_by, paid_total
 FROM frl.frl_tagging_invoices
 WHERE lower(tagger) = lower(@tagger) AND period_start = @start AND period_end = @end
 LIMIT 1;", _connection))
@@ -373,6 +378,7 @@ LIMIT 1;", _connection))
                     dto.SubmittedAt = r.IsDBNull(4) ? (DateTime?)null : r.GetDateTime(4);
                     dto.PaidAt = r.IsDBNull(5) ? (DateTime?)null : r.GetDateTime(5);
                     dto.PaidBy = r.IsDBNull(6) ? null : r.GetString(6);
+                    dto.PaidTotal = r.IsDBNull(7) ? (decimal?)null : r.GetDecimal(7);
                 }
             }
 
@@ -426,7 +432,9 @@ ORDER BY completed_at, a.movie_id;", _connection))
 
             dto.TotalShots = dto.Lines.Sum(l => l.ShotCount);
             dto.ComputedPay = dto.Lines.Sum(l => l.PayPerTitle);
-            dto.TotalPay = dto.ManualOverrideAmount ?? dto.ComputedPay;
+            dto.TotalPay = string.Equals(dto.Status, "paid", StringComparison.OrdinalIgnoreCase) && dto.PaidTotal.HasValue
+                ? dto.PaidTotal.Value
+                : (dto.ManualOverrideAmount ?? dto.ComputedPay);
             return dto;
         }
 

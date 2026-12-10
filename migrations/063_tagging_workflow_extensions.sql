@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS frl.frl_tagging_invoices (
     adjustment_note         TEXT,
     manual_override_amount  NUMERIC(10,2),
     manual_override_note    TEXT,
+    paid_total              NUMERIC(10,2),
     submitted_at            TIMESTAMPTZ,
     paid_at                 TIMESTAMPTZ,
     paid_by                 VARCHAR(120),
