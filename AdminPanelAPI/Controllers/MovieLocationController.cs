@@ -374,7 +374,7 @@ LIMIT 200;";
             if (string.IsNullOrWhiteSpace(filename) || filename.Contains("..") || filename.Contains("/"))
                 return BadRequest("Invalid filename");
 
-            var url = $"http://35.89.51.60:8889/file/small_{filename}";
+            var url = $"http://18.246.149.7:8889/file/small_{filename}";
 
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             var credentials = Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes("shotdeck:Q9EN6W27"));

@@ -50,7 +50,7 @@ namespace AdminPanelAPI.Services
                 ?? throw new InvalidOperationException("Missing connection string: Default");
 
             _videoInfoBaseUrl = _configuration["MoviePipeline:VideoInfoBaseUrl"]
-                                ?? "http://35.89.51.60:8888";
+                                ?? "http://18.246.149.7:8888";
 
             _generateClipsBaseUrl = _configuration["MoviePipeline:GenerateClipsBaseUrl"]
                                     ?? "https://semanticsearch--generate-clips.modal.run";

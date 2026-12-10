@@ -35,7 +35,7 @@ namespace AdminPanelAPI.Services
                 ?? throw new InvalidOperationException("Missing connection string: Default");
 
             _imageServerBaseUrl = _configuration["CaptionEmbedding:ImageServerBaseUrl"]
-                                  ?? "http://35.89.51.60:8889";
+                                  ?? "http://18.246.149.7:8889";
 
             _imageServerLogin = _configuration["CaptionEmbedding:ImageServerLogin"] ?? "";
             _imageServerPassword = _configuration["CaptionEmbedding:ImageServerPassword"] ?? "";
