@@ -115,14 +115,16 @@ namespace ShotDeckSearch.Controllers
 
             var taggers = new List<string>();
             await using (var cmd = new NpgsqlCommand(@"
-SELECT DISTINCT name FROM (
-    SELECT name FROM frl.frl_camera_movement_users WHERE NOT is_admin
-    UNION
-    SELECT tagger AS name FROM frl.frl_movie_tagger_assignments
-    UNION
-    SELECT tagger AS name FROM frl.frl_tagging_invoices
-) u
-WHERE name IS NOT NULL AND trim(name) <> ''
+SELECT name FROM (
+    SELECT DISTINCT name FROM (
+        SELECT name FROM frl.frl_camera_movement_users WHERE NOT is_admin
+        UNION
+        SELECT tagger AS name FROM frl.frl_movie_tagger_assignments
+        UNION
+        SELECT tagger AS name FROM frl.frl_tagging_invoices
+    ) u
+    WHERE name IS NOT NULL AND trim(name) <> ''
+) d
 ORDER BY lower(name);", _connection))
             await using (var r = await cmd.ExecuteReaderAsync(ct))
             {
