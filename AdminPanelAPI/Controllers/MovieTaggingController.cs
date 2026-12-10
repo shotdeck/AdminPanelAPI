@@ -608,7 +608,7 @@ UPDATE frl.frl_movie_tagger_assignments SET
         watch_position_seconds,
         LEAST(@reported, watch_position_seconds + @maxAdvance)),
     status = CASE
-        WHEN status IN ('ai_tags_read', 'key_images_extracted', 'movie_watched') THEN status
+        WHEN status IN ('movie_watched', 'key_images_extracted', 'title_details_done', 'locations_done', 'ai_tags_read', 'primary_tags_done', 'tags_confirmed', 'ready_to_drop') THEN status
         WHEN GREATEST(
                  watch_position_seconds,
                  LEAST(@reported, watch_position_seconds + @maxAdvance)) >= @duration - @tolerance
