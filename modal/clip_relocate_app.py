@@ -36,9 +36,9 @@ image = (
 
 progress = modal.Dict.from_name("clip-relocate-progress", create_if_missing=True)
 
-MOVIE_SERVER = "http://35.89.51.60:8888"
+MOVIE_SERVER = "http://18.246.149.7:8888"
 # Whole films, basic auth from the `movie-server` secret (MOVIE_USERNAME / MOVIE_PASSWORD).
-MOVIE_FILE_URL = "http://35.89.51.60:8889/movie/{movie_id}.mp4"
+MOVIE_FILE_URL = "http://18.246.149.7:8889/movie/{movie_id}.mp4"
 FILM_BUCKET = "movies"
 FILM_DECODE_PROCS = 8
 clip_image = image.pip_install("torch", "open_clip_torch", "pillow")
@@ -57,7 +57,7 @@ SIFT_FILM_MIN = 600
 # Clips per recut_film machine; each machine downloads the film from R2 once.
 RECUT_CHUNK = 80
 # Crunch now answers stills with a login page, so :8889 (movie-server login) is tried first.
-STILL_URLS = ["http://35.89.51.60:8889/file/small_{rid}.{ext}",
+STILL_URLS = ["http://18.246.149.7:8889/file/small_{rid}.{ext}",
               "https://crunch.shotdeck.com/assets/images/stills/smthumb/small_{rid}.{ext}"]
 # The thumbnail keeps the uploaded file's extension, which isn't always .jpg.
 STILL_EXTS = ["jpg", "png", "JPG", "jpeg"]

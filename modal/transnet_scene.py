@@ -61,7 +61,7 @@ def get_video_metadata(video_path):
         return None
 
 # Crunch now answers stills with a login page, so :8889 (movie-server login) is tried first.
-STILL_URLS = ["http://35.89.51.60:8889/file/small_{rid}.{ext}",
+STILL_URLS = ["http://18.246.149.7:8889/file/small_{rid}.{ext}",
               "https://crunch.shotdeck.com/assets/images/stills/smthumb/small_{rid}.{ext}"]
 STILL_SEARCH_SECONDS = 1.0
 STILL_MIN_SCORE = 0.9
