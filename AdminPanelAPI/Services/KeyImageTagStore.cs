@@ -669,9 +669,9 @@ SET status = CASE WHEN NOT EXISTS (
         WHERE k.movie_id = a.movie_id AND k.decision = 'kept'
           AND k.image_key IS NOT NULL AND k.tag_status = 'tagged'
           AND k.tags_confirmed_at IS NULL)
-    THEN COALESCE(a.tags_confirmed_at, now()) END,
+    THEN COALESCE(a.tags_confirmed_at, now()) ELSE a.tags_confirmed_at END,
     updated_at = now()
-WHERE a.status = 'key_images_extracted'
+WHERE a.status = 'locations_done'
   AND EXISTS (
       SELECT 1 FROM frl.frl_movie_key_images k
       WHERE k.movie_id = a.movie_id AND k.decision = 'kept'

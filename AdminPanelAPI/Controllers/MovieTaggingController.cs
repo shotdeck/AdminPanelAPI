@@ -31,7 +31,8 @@ namespace ShotDeckSearch.Controllers
         private static readonly string[] Statuses =
         {
             "hd_uploaded", "sf_created", "tagger_allocated", "movie_watched",
-            "key_images_extracted", "ai_tags_read", "tags_confirmed"
+            "key_images_extracted", "title_details_done", "locations_done",
+            "ai_tags_read", "primary_tags_done", "tags_confirmed", "ready_to_drop"
         };
 
         private static readonly string[] TrainingRunStatuses =
@@ -285,9 +286,27 @@ namespace ShotDeckSearch.Controllers
 SELECT a.movie_id, a.tagger, a.status, a.note, a.assigned_by, a.assigned_at, a.updated_at,
        COALESCE(m.title, '') AS title, m.year, m.media_type::text AS media_type, m.poster,
        a.watch_position_seconds, a.watch_duration_seconds, a.watched_at,
-       {TaggingDropStore.AssignmentColumns}
+       d.drop_date, COALESCE(a.due_date_override, t.due_date_override, d.due_date),
+       COALESCE(t.priority, false),
+       COALESCE(shots.cnt, 0) AS shot_count,
+       COALESCE(qn.open_cnt, 0) AS open_qc_notes,
+       COALESCE(qn.addressed_cnt, 0) AS addressed_qc_notes,
+       a.qc_returned_at, a.ready_to_drop_at
 FROM frl.frl_movie_tagger_assignments a
-LEFT JOIN frl.frl_movies m ON m.idnum = a.movie_id{TaggingDropStore.AssignmentJoin}{filter}
+LEFT JOIN frl.frl_movies m ON m.idnum = a.movie_id{TaggingDropStore.AssignmentJoin}
+LEFT JOIN (
+    SELECT movie_id, COUNT(*)::int AS cnt
+    FROM frl.frl_movie_key_images
+    WHERE decision = 'kept'
+    GROUP BY movie_id
+) shots ON shots.movie_id = a.movie_id
+LEFT JOIN (
+    SELECT movie_id,
+           COUNT(*) FILTER (WHERE addressed_at IS NULL)::int AS open_cnt,
+           COUNT(*) FILTER (WHERE addressed_at IS NOT NULL)::int AS addressed_cnt
+    FROM frl.frl_tagging_qc_notes
+    GROUP BY movie_id
+) qn ON qn.movie_id = a.movie_id{filter}
 ORDER BY a.updated_at DESC;";
 
             await using var cmd = new NpgsqlCommand(sql, _connection);
@@ -318,7 +337,12 @@ ORDER BY a.updated_at DESC;";
                     watchedAt = reader.IsDBNull(13) ? (DateTime?)null : reader.GetDateTime(13),
                     dropDate = reader.IsDBNull(14) ? null : TaggingDropStore.Format(TaggingDropStore.ReadDate(reader, 14)),
                     dueDate = reader.IsDBNull(15) ? null : TaggingDropStore.Format(TaggingDropStore.ReadDate(reader, 15)),
-                    priority = reader.GetBoolean(16)
+                    priority = reader.GetBoolean(16),
+                    shotCount = reader.GetInt32(17),
+                    openQcNotes = reader.GetInt32(18),
+                    addressedQcNotes = reader.GetInt32(19),
+                    qcReturnedAt = reader.IsDBNull(20) ? (DateTime?)null : reader.GetDateTime(20),
+                    readyToDropAt = reader.IsDBNull(21) ? (DateTime?)null : reader.GetDateTime(21)
                 });
             }
 
@@ -438,6 +462,131 @@ WHERE movie_id = @movieId;";
             return Ok(new { movieId, status });
         }
 
+        public sealed class CompleteStepRequest
+        {
+            /// <summary>selects | title_details | locations | primary_tags | custom_tags</summary>
+            public string? Step { get; set; }
+            public string? ActingUser { get; set; }
+        }
+
+        public sealed class DueDateOverrideRequest
+        {
+            public int[]? MovieIds { get; set; }
+            /// <summary>yyyy-MM-dd or empty string to clear override.</summary>
+            public string? DueDate { get; set; }
+            public string? ActingUser { get; set; }
+        }
+
+        /// <summary>
+        /// Tagger (or admin) marks a workflow step complete to advance the title
+        /// to the next stage in the Figma pipeline.
+        /// </summary>
+        [HttpPost("assignments/{movieId:int}/complete-step")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> CompleteStep(
+            int movieId, [FromBody] CompleteStepRequest request, CancellationToken ct = default)
+        {
+            var actingUser = (request.ActingUser ?? "").Trim();
+            if (actingUser == "")
+                return BadRequest(new { error = "actingUser is required." });
+
+            var step = (request.Step ?? "").Trim().ToLowerInvariant();
+            var (nextStatus, tsCol) = step switch
+            {
+                "selects" => ("key_images_extracted", "key_images_at"),
+                "title_details" => ("title_details_done", "title_details_at"),
+                "locations" => ("locations_done", "locations_at"),
+                "primary_tags" => ("primary_tags_done", "primary_tags_at"),
+                "custom_tags" => ("tags_confirmed", "custom_tags_at"),
+                _ => ((string?)null, (string?)null)
+            };
+            if (nextStatus == null)
+                return BadRequest(new { error = "step must be selects, title_details, locations, primary_tags, or custom_tags." });
+
+            await EnsureReadyAsync(ct);
+            if (!await CanCaptureAsync(movieId, actingUser, ct))
+                return StatusCode(403, new { error = "Only the assigned tagger or an admin can complete this step." });
+
+            var extra = nextStatus == "tags_confirmed"
+                ? ", tags_confirmed_at = COALESCE(tags_confirmed_at, now())"
+                : "";
+            await using var cmd = new NpgsqlCommand($@"
+UPDATE frl.frl_movie_tagger_assignments
+SET status = @status,
+    {tsCol} = COALESCE({tsCol}, now()){extra},
+    updated_at = now()
+WHERE movie_id = @movieId;", _connection);
+            cmd.Parameters.AddWithValue("@movieId", movieId);
+            cmd.Parameters.AddWithValue("@status", nextStatus);
+            var affected = await cmd.ExecuteNonQueryAsync(ct);
+            if (affected == 0)
+                return NotFound(new { error = "That movie is not allocated." });
+
+            if (nextStatus == "locations_done")
+            {
+                await KeyImageTagStore.AdvanceReadMoviesAsync(_connection, ct);
+                await using var checkCmd = new NpgsqlCommand(
+                    "SELECT status FROM frl.frl_movie_tagger_assignments WHERE movie_id = @movieId;",
+                    _connection);
+                checkCmd.Parameters.AddWithValue("@movieId", movieId);
+                var currentStatus = await checkCmd.ExecuteScalarAsync(ct) as string;
+                if (!string.IsNullOrEmpty(currentStatus))
+                    nextStatus = currentStatus;
+            }
+
+            return Ok(new { movieId, step, status = nextStatus });
+        }
+
+        /// <summary>Admin batch override for due dates on one or more titles.</summary>
+        [HttpPut("assignments/due-date-override")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> OverrideDueDates(
+            [FromBody] DueDateOverrideRequest request, CancellationToken ct = default)
+        {
+            var actingUser = (request.ActingUser ?? "").Trim();
+            if (actingUser == "")
+                return BadRequest(new { error = "actingUser is required." });
+            if (request.MovieIds == null || request.MovieIds.Length == 0)
+                return BadRequest(new { error = "movieIds is required." });
+
+            var clear = string.IsNullOrWhiteSpace(request.DueDate);
+            var dueDate = clear ? null : TaggingDropStore.Parse(request.DueDate);
+            if (!clear && dueDate == null)
+                return BadRequest(new { error = "dueDate must be yyyy-MM-dd or empty to clear." });
+
+            await EnsureReadyAsync(ct);
+            if (!await IsAdminAsync(actingUser, ct))
+                return StatusCode(403, new { error = "Only an admin can override due dates." });
+
+            var ids = request.MovieIds.Where(id => id > 0).Distinct().ToArray();
+            await using (var cmd = new NpgsqlCommand(@"
+UPDATE frl.frl_movie_tagger_assignments
+SET due_date_override = @dueDate, updated_at = now()
+WHERE movie_id = ANY(@ids);", _connection))
+            {
+                cmd.Parameters.AddWithValue("@ids", ids);
+                cmd.Parameters.Add(new NpgsqlParameter("@dueDate", NpgsqlTypes.NpgsqlDbType.Date)
+                    { Value = (object?)dueDate ?? DBNull.Value });
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+
+            await using (var dCmd = new NpgsqlCommand(@"
+UPDATE frl.frl_tagging_drop_titles
+SET due_date_override = @dueDate, updated_by = @user, updated_at = now()
+WHERE movie_id = ANY(@ids);", _connection))
+            {
+                dCmd.Parameters.AddWithValue("@ids", ids);
+                dCmd.Parameters.Add(new NpgsqlParameter("@dueDate", NpgsqlTypes.NpgsqlDbType.Date)
+                    { Value = (object?)dueDate ?? DBNull.Value });
+                dCmd.Parameters.AddWithValue("@user", actingUser);
+                await dCmd.ExecuteNonQueryAsync(ct);
+            }
+
+            return Ok(new { updated = ids.Length, dueDate = TaggingDropStore.Format(dueDate) });
+        }
+
         /// <summary>
         /// Report how far the tagger has played their HD movie. The stored
         /// position only ever moves forward, and by no more than one report's
@@ -471,7 +620,7 @@ UPDATE frl.frl_movie_tagger_assignments SET
         watch_position_seconds,
         LEAST(@reported, watch_position_seconds + @maxAdvance)),
     status = CASE
-        WHEN status IN ('ai_tags_read', 'key_images_extracted', 'movie_watched') THEN status
+        WHEN status IN ('movie_watched', 'key_images_extracted', 'title_details_done', 'locations_done', 'ai_tags_read', 'primary_tags_done', 'tags_confirmed', 'ready_to_drop') THEN status
         WHEN GREATEST(
                  watch_position_seconds,
                  LEAST(@reported, watch_position_seconds + @maxAdvance)) >= @duration - @tolerance
@@ -2416,7 +2565,8 @@ CREATE INDEX IF NOT EXISTS idx_fmki_movie_decision
     ON frl.frl_movie_key_images (movie_id, decision);"
                 + MoviePreparationStore.Schema + KeyImageTagStore.Schema
                 + TrainingRunStore.Schema + KeyImageCrop.Schema
-                + TaggingDropStore.Schema;
+                + TaggingDropStore.Schema + TaggingQcNoteStore.Schema
+                + TaggingWorkflowStore.Schema;
             await SchemaOnce.EnsureAsync(_connection, sql, ct);
         }
 

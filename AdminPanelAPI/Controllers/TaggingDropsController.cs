@@ -478,7 +478,7 @@ ON CONFLICT (movie_id) DO NOTHING;", _connection, tx))
         {
             await using var cmd = new NpgsqlCommand(@"
 SELECT COUNT(*) FROM frl.frl_movie_tagger_assignments
-WHERE lower(tagger) = lower(@tagger) AND status <> 'tags_confirmed';", _connection, tx);
+WHERE lower(tagger) = lower(@tagger) AND status NOT IN ('tags_confirmed', 'ready_to_drop');", _connection, tx);
             cmd.Parameters.AddWithValue("@tagger", tagger.Trim());
             return (int)(long)(await cmd.ExecuteScalarAsync(ct) ?? 0L);
         }
